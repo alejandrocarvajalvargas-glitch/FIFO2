@@ -30,7 +30,7 @@ siempre en el mismo libro de Google Sheets.
 |---|---|
 | 📷 **Registrar** | Escanear → autocompletar desde `CATALOGO` → cantidad, fecha de vencimiento con calendario y atajos, lote/ubicación, operador y notas → **Guardar** |
 | 📋 **Lista** | Semáforo de colores, buscador, filtros por estado (Críticos, **En alerta**, Vencidos, Próximos, Vigilancia, En regla) y por proveedor, acciones **Vender / Retirar** |
-| 📊 **Panel** | KPIs (vencidos, **en alerta**, unidades críticas, lotes activos), barra de semáforo y proveedores con producto activo |
+| 📊 **Panel** | KPIs (vencidos, **en alerta**, unidades críticas, lotes activos), barra de semáforo, proveedores con producto activo y **Revisar catálogo** (fila de encabezados, productos indexados y problema exacto de la hoja) |
 
 Reglas de negocio **idénticas** a las del correo: ambas rutas usan la función
 `evaluarRegistro_()` de `Code.gs`, así que un cambio de umbral o de estado se refleja
@@ -519,6 +519,7 @@ Los dos quedaron cubiertos con comprobaciones en `fifo_ui.js` para que no vuelva
 | Quiero escanear sin que nadie más pueda escribir | Deja `clave_acceso` con un valor propio y usa el acceso **Cualquier usuario con cuenta de Google** (solo válido para la app de Apps Script: la instalable necesita "Cualquier persona"). |
 | **La app instalable dice *"No se pudo contactar la API en `AKfy…`"*** | Ese `AKfy…` es el despliegue que está usando. Si no es el actual, la copia publicada quedó vieja: vuelve a subir `pwa/`, o corrígela en **Panel ▸ Conexión ▸ Volver a la dirección de fábrica**. También puede ser que el despliegue no esté en **Cualquier persona**. |
 | En la app instalable la cámara no arranca | Falta el permiso del sitio (candado 🔒 ▸ Cámara ▸ Permitir) o se abrió desde otra app. En iPhone, ábrela desde el ícono instalado o desde Safari. |
+| **Toda búsqueda dice *"no está en el catálogo"*** | La hoja `CATALOGO` no se pudo leer. Toca **Panel ▸ Aplicación ▸ Revisar catálogo**: dice cuántos productos indexó, en qué fila encontró los encabezados y qué corregir (encabezados en la fila 1, datos alineados desde A2, pestaña llamada exactamente `CATALOGO`). Al corregir la hoja, el aviso desaparece en ≤ 1 minuto, sin volver a publicar. |
 | Cambié la app instalable y sigo viendo la versión vieja | El service worker la refresca al abrir con internet: ciérrala del todo y ábrela otra vez. |
 | En Android el ícono instalado sale recortado o con fondo raro | El manifest declara un ícono *maskable* aparte; si se edita `manifest.json`, mantén `purpose: maskable` en el de 512. |
 

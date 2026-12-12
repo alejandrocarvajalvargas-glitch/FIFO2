@@ -871,6 +871,8 @@
     <div class="tarjeta">
       <h2>Aplicación</h2>
       <button class="btn-gris btn-ancho" id="btn-refrescar">🔄 Refrescar datos</button>
+      <button class="btn-gris btn-ancho" id="btn-catalogo" style="margin-top:8px">🗂️ Revisar catálogo</button>
+      <div class="ayuda oculto" id="aviso-catalogo" style="margin-top:8px"></div>
       <button class="btn-gris btn-ancho oculto" id="btn-instalar" style="margin-top:8px">⬇️ Instalar en el teléfono</button>
       <div class="ayuda oculto" id="aviso-ios"></div>
       <div class="ayuda" id="pie-info" style="margin-top:10px"></div>
@@ -1136,6 +1138,7 @@ function jsonp(params, timeoutMs, base){
 
 var OP_JSONP = {
   apiIniciar: 'iniciar',
+  apiEstado: 'estado',
   apiBuscar: 'buscar',
   apiGuardar: 'guardar',
   apiListar: 'listar',
@@ -1358,6 +1361,7 @@ function sesionIniciada(r, listaEnCamino){
   EST.config = r;
   EST.sinConexion = false;
   pintarConfig(r);
+  avisarCatalogo(r.catalogo);
   $('overlay-clave').classList.add('oculto');
   $('error-clave').textContent = '';
   fechaPorDefecto();
@@ -1526,8 +1530,12 @@ function buscarProducto(texto){
     }
   }).catch(function(e){
     if (mio !== secuenciaBusqueda) return;
-    $('aviso-producto').innerHTML = '';      /* quita el "Buscando…" */
-    if (e.message !== 'clave') toast('No se pudo buscar: ' + e.message, 3600);
+    /* quita el "Buscando…" */
+    if (e.message === 'clave'){ $('aviso-producto').innerHTML = ''; return; }
+    /* Si el servidor dice que el catálogo no se puede leer, no se culpa al
+       producto: se muestra el motivo para poder corregir la hoja. */
+    $('aviso-producto').innerHTML = '<div class="aviso">⚠️ ' + esc(e.message) + '</div>';
+    EST.producto = null;
   });
 }
 
@@ -2255,6 +2263,56 @@ function probarApi(){
   });
 }
 
+/* =================== estado del catálogo =================== */
+
+/** Aviso permanente en el Panel: se pinta al entrar y con «Revisar catálogo». */
+function pintarAvisoCatalogo(cat){
+  var caja = $('aviso-catalogo');
+  if (!caja) return;
+  if (!cat || cat.ok){
+    caja.className = 'ayuda oculto';
+    caja.innerHTML = '';
+    return;
+  }
+  caja.className = 'ayuda malo';
+  caja.innerHTML = '⚠️ ' + esc(cat.problema || 'El catálogo no se pudo leer.') +
+    '<br><span style="font-size:12px">Revisa la hoja CATALOGO: encabezados en la fila 1 y datos alineados desde A2.</span>';
+}
+
+/** El arranque ya trae la salud del catálogo: si falla, se avisa sin esperar. */
+function avisarCatalogo(cat){
+  pintarAvisoCatalogo(cat);
+  if (cat && cat.ok === false){
+    toast('⚠️ Catálogo: ' + (cat.problema || 'no se pudo leer'), 6000);
+  }
+}
+
+/** Panel ▸ Aplicación ▸ «Revisar catálogo»: diagnóstico completo de la hoja. */
+function revisarCatalogoApp(){
+  var caja = $('aviso-catalogo');
+  if (!caja) return;
+  caja.className = 'ayuda';
+  caja.innerHTML = 'Revisando el catálogo…';
+  return servidor('apiEstado', EST.clave).then(function(r){
+    revisar(r);
+    var lineas = [];
+    lineas.push(r.problema ? '⚠️ ' + esc(r.problema) : '✔️ El catálogo se lee bien');
+    lineas.push('Productos: <b>' + r.items + '</b> de ' + r.filas + ' fila(s)');
+    if (r.filaEncabezado) {
+      lineas.push('Encabezado en la fila ' + r.filaEncabezado + ': ' + esc((r.encabezados || []).join(' · ')));
+    }
+    if (r.muestra && r.muestra.length){
+      lineas.push('Ejemplo: ' + esc(r.muestra[0].item) + ' · ' + esc(r.muestra[0].desc_item));
+    }
+    caja.className = 'ayuda ' + (r.problema ? 'malo' : 'ok');
+    caja.innerHTML = lineas.join('<br>');
+  }).catch(function(e){
+    if (e.message === 'clave') return;
+    caja.className = 'ayuda malo';
+    caja.innerHTML = 'No se pudo revisar el catálogo: ' + esc(e.message);
+  });
+}
+
 /* =================== eventos =================== */
 
 document.addEventListener('DOMContentLoaded', function(){
@@ -2360,6 +2418,7 @@ document.addEventListener('DOMContentLoaded', function(){
   });
 
   $('btn-refrescar').onclick = function(){ cargarLista(true); toast('Datos actualizados'); };
+  $('btn-catalogo').onclick = revisarCatalogoApp;
 
   $('btn-instalar').onclick = function(){
     if (!EST.instalable){ toast('Usa el menú del navegador ▸ Añadir a pantalla de inicio'); return; }

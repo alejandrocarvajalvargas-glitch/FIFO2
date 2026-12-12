@@ -445,42 +445,194 @@ function valorFila_(fila, i) {
   return i === -1 || fila[i] === null || fila[i] === undefined ? '' : String(fila[i]).trim();
 }
 
-/** Catálogo indexado por item y por código de barras. */
-function leerCatalogo_() {
+/** Campos que el catálogo necesita. El orden es el de la hoja. */
+const CAMPOS_CATALOGO = ['item', 'desc_item', 'referencia', 'codigo_barra_principal', 'proveedor'];
+
+/**
+ * Busca la fila de encabezado del catálogo entre las primeras 10 filas.
+ * Tolera que alguien haya dejado un título encima o filas en blanco: antes se
+ * asumía que los encabezados estaban SIEMPRE en la fila 1, y con un título
+ * encima el catálogo entero se leía vacío (la app decía "no está en el catálogo"
+ * para todos los productos).
+ */
+function filaEncabezadoCatalogo_(valores) {
+  const limite = Math.min(10, (valores || []).length);
+  let fila = -1;
+  let puntos = 0;
+  let enc = [];
+  for (let f = 0; f < limite; f++) {
+    const filaEnc = (valores[f] || []).map(norm_);
+    if (indiceCol_(filaEnc, 'item') === -1) continue;   // sin item no sirve
+    let n = 0;
+    CAMPOS_CATALOGO.forEach(function (k) { if (indiceCol_(filaEnc, k) !== -1) n++; });
+    if (n > puntos) { puntos = n; fila = f; enc = filaEnc; }
+  }
+  return { fila: fila, enc: enc, puntos: puntos };
+}
+
+/**
+ * CATALOGO → índice { porItem, porBarra } + diagnóstico de cómo se leyó.
+ *
+ * Además de tolerar el encabezado fuera de la fila 1, compensa el corrimiento
+ * de UNA columna que ya pasó dos veces al pegar el catálogo: en ese caso la
+ * columna `item` queda vacía y todos los valores viven una columna a la derecha
+ * (el código de barras cae en PROVEEDOR). Solo se compensa si el corrimiento
+ * explica casi todo el catálogo y el proveedor sigue siendo texto, para no
+ * guardar un código de barras como proveedor.
+ */
+function leerCatalogoDetallado_() {
   const porItem = {};
   const porBarra = {};
+  const meta = {
+    hoja: CFG.HOJA_CATALOGO, existe: false, filas: 0, filaEncabezado: 0,
+    encabezados: [], items: 0, desplazamiento: 0, problema: ''
+  };
+
+  let valores = null;
   try {
     const sh = hoja_(CFG.HOJA_CATALOGO);
-    const valores = sh.getDataRange().getValues();
-    if (!valores || valores.length < 2) return { porItem: porItem, porBarra: porBarra };
-
-    /* Se resuelven las columnas UNA vez. Antes se llamaba campo_() por cada
-       fila y cada campo: con 10.000 productos eso pesaba más que la lectura. */
-    const enc = valores[0].map(norm_);
-    const iItem = indiceCol_(enc, 'item');
-    const iDesc = indiceCol_(enc, 'desc_item');
-    const iRef = indiceCol_(enc, 'referencia');
-    const iProv = indiceCol_(enc, 'proveedor');
-    const iBarra = indiceCol_(enc, 'codigo_barra_principal');
-
-    for (let i = 1; i < valores.length; i++) {
-      const fila = valores[i] || [];
-      const item = valorFila_(fila, iItem);
-      if (!item) continue;
-      const info = {
-        item: item,
-        desc_item: valorFila_(fila, iDesc),
-        referencia: valorFila_(fila, iRef),
-        proveedor: valorFila_(fila, iProv),
-        codigo_barra_principal: valorFila_(fila, iBarra)
-      };
-      porItem[item] = info;
-      if (info.codigo_barra_principal) porBarra[info.codigo_barra_principal] = item;
-    }
+    meta.existe = true;
+    valores = sh.getDataRange().getValues();
   } catch (e) {
-    logger_('CATALOGO no disponible: ' + e.message);
+    meta.problema = 'No se pudo abrir la hoja ' + CFG.HOJA_CATALOGO + ': ' + e.message;
+    logger_(meta.problema);
+    return { porItem: porItem, porBarra: porBarra, meta: meta };
   }
-  return { porItem: porItem, porBarra: porBarra };
+
+  if (!valores || valores.length < 2) {
+    meta.problema = 'La hoja ' + CFG.HOJA_CATALOGO + ' no tiene productos (solo encabezados).';
+    return { porItem: porItem, porBarra: porBarra, meta: meta };
+  }
+
+  const cab = filaEncabezadoCatalogo_(valores);
+  if (cab.fila === -1) {
+    meta.problema = 'La hoja ' + CFG.HOJA_CATALOGO + ' no tiene los encabezados esperados. ' +
+      'La fila 1 debe decir: item · Desc. item · Referencia · Código barra principal · PROVEEDOR.';
+    logger_(meta.problema);
+    return { porItem: porItem, porBarra: porBarra, meta: meta };
+  }
+
+  meta.filaEncabezado = cab.fila + 1;
+  meta.encabezados = cab.enc.slice();
+  meta.filas = valores.length - (cab.fila + 1);
+
+  const col = {};
+  CAMPOS_CATALOGO.forEach(function (k) { col[k] = indiceCol_(cab.enc, k); });
+  const celda = function (fila, clave, desp) {
+    const j = col[clave];
+    return j === -1 ? '' : valorFila_(fila, j + desp);
+  };
+
+  /* Muestra de las primeras filas para decidir si hay que compensar el corrimiento. */
+  const muestra = function (desp) {
+    let items = 0, provTexto = 0, provTotal = 0;
+    const fin = Math.min(valores.length, cab.fila + 1 + 120);
+    for (let i = cab.fila + 1; i < fin; i++) {
+      const fila = valores[i] || [];
+      if (celda(fila, 'item', desp)) items++;
+      const prov = celda(fila, 'proveedor', desp);
+      if (prov) { provTotal++; if (/[A-Za-zÁÉÍÓÚÑ]/.test(prov)) provTexto++; }
+    }
+    return { items: items, provTexto: provTexto, provTotal: provTotal };
+  };
+
+  let desp = 0;
+  const filasMuestra = Math.max(0, Math.min(valores.length - (cab.fila + 1), 120));
+  const base = muestra(0);
+  if (filasMuestra && base.items < filasMuestra * 0.5) {
+    [1, -1].forEach(function (d) {
+      const alt = muestra(d);
+      const explica = alt.items > base.items * 2 && alt.items >= filasMuestra * 0.8;
+      const proveedorSano = alt.provTotal === 0 || alt.provTexto >= alt.provTotal * 0.8;
+      if (explica && proveedorSano) desp = d;
+    });
+  }
+  meta.desplazamiento = desp;
+
+  for (let i = cab.fila + 1; i < valores.length; i++) {
+    const fila = valores[i] || [];
+    const item = celda(fila, 'item', desp);
+    if (!item) continue;
+    const info = {
+      item: item,
+      desc_item: celda(fila, 'desc_item', desp),
+      referencia: celda(fila, 'referencia', desp),
+      proveedor: celda(fila, 'proveedor', desp),
+      codigo_barra_principal: celda(fila, 'codigo_barra_principal', desp)
+    };
+    porItem[item] = info;
+    if (info.codigo_barra_principal) porBarra[info.codigo_barra_principal] = item;
+  }
+
+  meta.items = Object.keys(porItem).length;
+  if (!meta.items) {
+    meta.problema = 'La hoja ' + CFG.HOJA_CATALOGO + ' tiene ' + meta.filas +
+      ' fila(s), pero ninguna con la columna item diligenciada. Revisa que los datos empiecen en A2 alineados con los encabezados (sin una columna vacía de más).';
+  } else if (desp) {
+    meta.problema = 'Las columnas del catálogo están corridas una columna ' +
+      (desp > 0 ? 'a la derecha' : 'a la izquierda') + '. La app las está compensando, pero conviene alinear la hoja.';
+  }
+  return { porItem: porItem, porBarra: porBarra, meta: meta };
+}
+
+/** Catálogo indexado por item y por código de barras (contrato de siempre). */
+function leerCatalogo_() {
+  const detalle = leerCatalogoDetallado_();
+  return { porItem: detalle.porItem, porBarra: detalle.porBarra, meta: detalle.meta };
+}
+
+/**
+ * Chequeo barato del catálogo (solo las primeras filas). Sirve para explicar en
+ * la app por qué una búsqueda no encuentra nada, sin pagar la lectura completa.
+ * Se cachea un minuto: si se corrige la hoja, el aviso desaparece solo.
+ */
+function catalogoSalud_() {
+  const clave = 'fifo_cat_salud_v2';
+  const guardada = cacheGetJson_(clave);
+  if (guardada) return guardada;
+
+  const salida = { ok: true, problema: '', filas: 0, items: 0 };
+  let valores = null;
+  try {
+    const sh = hoja_(CFG.HOJA_CATALOGO);
+    const filas = Math.min(Math.max(sh.getLastRow(), 1), 60);
+    const cols = Math.max(1, sh.getLastColumn());
+    valores = sh.getRange(1, 1, filas, cols).getValues();
+  } catch (e) {
+    salida.ok = false;
+    salida.problema = 'No se pudo abrir la hoja ' + CFG.HOJA_CATALOGO + '. Revisa que exista y se llame así.';
+    cachePutJson_(clave, salida, 30);
+    return salida;
+  }
+
+  if (!valores || valores.length < 2) {
+    salida.ok = false;
+    salida.problema = 'La hoja ' + CFG.HOJA_CATALOGO + ' no tiene productos.';
+    cachePutJson_(clave, salida, 30);
+    return salida;
+  }
+
+  const cab = filaEncabezadoCatalogo_(valores);
+  if (cab.fila === -1) {
+    salida.ok = false;
+    salida.problema = 'La hoja ' + CFG.HOJA_CATALOGO +
+      ' no tiene los encabezados esperados (item · Desc. item · Referencia · Código barra principal · PROVEEDOR).';
+    cachePutJson_(clave, salida, 30);
+    return salida;
+  }
+
+  const jItem = indiceCol_(cab.enc, 'item');
+  for (let i = cab.fila + 1; i < valores.length; i++) {
+    salida.filas++;
+    if (valorFila_(valores[i] || [], jItem)) salida.items++;
+  }
+  if (!salida.items) {
+    salida.ok = false;
+    salida.problema = 'La columna item de ' + CFG.HOJA_CATALOGO +
+      ' está vacía (¿datos corridos una columna?). Alinea los datos con los encabezados.';
+  }
+  cachePutJson_(clave, salida, 60);
+  return salida;
 }
 
 function productoDeFila_(enc, fila) {
@@ -1630,6 +1782,7 @@ function despacharApi_(peticion) {
   try {
     switch (op) {
       case 'iniciar': return apiIniciar(clave);
+      case 'estado': return apiEstado(clave);
       case 'buscar': return apiBuscar(clave, p.texto);
       case 'guardar': return apiGuardar(clave, p.datos);
       case 'listar': return apiListar(clave, p.filtros);
@@ -1724,7 +1877,37 @@ function apiIniciar(clave) {
       /* OJO: NO usar aquí el nombre `requiereClave`. Ese nombre está reservado
          para la respuesta de FALLO (clave incorrecta). Si el éxito lo trae, el
          cliente cree que hay que volver a pedir la clave y entra en bucle. */
-      claveConfigurada: !!String(cfg.clave_acceso || '').trim()
+      claveConfigurada: !!String(cfg.clave_acceso || '').trim(),
+      /* Salud del catálogo: si la hoja no se puede leer, la app lo avisa al
+         entrar en vez de dejar que todas las búsquedas fallen en silencio. */
+      catalogo: catalogoSalud_()
+    });
+  } catch (e) {
+    return apiError_(e.message);
+  }
+}
+
+/**
+ * Estado del catálogo para la app: cuántas filas hay, en qué fila quedaron los
+ * encabezados y cuántos productos se pudieron indexar. Se llama desde
+ * Panel ▸ Aplicación ▸ «Revisar catálogo» y desde GET ?op=estado.
+ */
+function apiEstado(clave) {
+  try {
+    if (!claveValida_(clave)) return { ok: false, requiereClave: true, error: 'Clave incorrecta' };
+    const detalle = leerCatalogoDetallado_();
+    const meta = detalle.meta;
+    const claves = Object.keys(detalle.porItem);
+    return apiOk_({
+      hoja: meta.hoja,
+      existe: meta.existe,
+      filas: meta.filas,
+      filaEncabezado: meta.filaEncabezado,
+      encabezados: meta.encabezados,
+      items: meta.items,
+      desplazamiento: meta.desplazamiento,
+      problema: meta.problema,
+      muestra: claves.slice(0, 3).map(function (k) { return detalle.porItem[k]; })
     });
   } catch (e) {
     return apiError_(e.message);
@@ -1757,8 +1940,12 @@ function apiBuscar(clave, texto) {
       }
     }
 
-    /* Un código numérico que no existe no necesita recorrer 10.000 nombres. */
+    /* Un código numérico que no existe no necesita recorrer 10.000 nombres.
+       Pero si el catálogo no se puede leer hay que decirlo: antes se respondía
+       "nada" y la app culpaba al producto en vez de a la hoja. */
     if (/^\d{8,}$/.test(q)) {
+      const salud = catalogoSalud_();
+      if (!salud.ok) return apiError_(salud.problema);
       return apiOk_({ tipo: 'nada', producto: null, candidatos: [] });
     }
 
@@ -1768,6 +1955,9 @@ function apiBuscar(clave, texto) {
     if (cacheada) return apiOk_(cacheada);
 
     const cat = leerCatalogo_();
+    if (!Object.keys(cat.porItem).length && cat.meta && cat.meta.problema) {
+      return apiError_(cat.meta.problema);
+    }
     const candidatos = Object.keys(cat.porItem)
       .map(function (k) { return cat.porItem[k]; })
       .filter(function (p) {

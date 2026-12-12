@@ -210,8 +210,9 @@ global.ContentService = {
 
 /* ---------- carga del motor ---------- */
 eval(fs.readFileSync(FUENTE, 'utf8') + `
-;global.__api = { apiIniciar, apiBuscar, apiGuardar, apiListar, apiAccion, doGet, doPost,
+;global.__api = { apiIniciar, apiEstado, apiBuscar, apiGuardar, apiListar, apiAccion, doGet, doPost,
   leerPeticion_, despacharApi_, respuestaJson_, webAppHTML_, urlWebApp_, nuevoId_, listaCsv_, claveValida_,
+  leerCatalogoDetallado_, filaEncabezadoCatalogo_, catalogoSalud_,
   auditarCatalogo_, revisarCatalogo, construirReporte_, ejecutarEnvio_, esDiaDeAlerta_, listaDias_, estadoDe_, leerConfig_, TIPO, ESTADO,
   ordenarSeguimiento_, ordenarSeguimiento, ordenCorrecto_, aplicarFormatoSemaforo, protegerHojas, tieneFormulas_, actualizarCalculados, CFG, norm_, indiceCol_ };`);
 const A = global.__api;
@@ -264,6 +265,71 @@ r = A.apiBuscar(CLAVE, 'Lacteos');
 ok(r.tipo === 'varios' && r.candidatos.length === 2, 'búsqueda por proveedor devuelve varios', JSON.stringify(r.candidatos.map(c => c.item)));
 r = A.apiBuscar(CLAVE, 'zzzz-no-existe');
 igual(r.tipo, 'nada', 'texto inexistente → nada');
+
+console.log('\n== catálogo tolerante (encabezado fuera de la fila 1 / columnas corridas) ==');
+/* La hoja real se puede desalinear al pegar. Estas pruebas reproducen los dos
+   accidentes que dejaban el catálogo invisible: un título encima de los
+   encabezados y una columna vacía a la izquierda. */
+const CATALOGO_ORIGINAL = CATALOGO.map(f => f.slice());
+function conCatalogo(filas, fn) {
+  CATALOGO.length = 0;
+  filas.forEach(f => CATALOGO.push(f.slice()));
+  try { return fn(); }
+  finally {
+    CATALOGO.length = 0;
+    CATALOGO_ORIGINAL.forEach(f => CATALOGO.push(f.slice()));
+  }
+}
+
+let estado = conCatalogo([
+  ['CATÁLOGO DE PRODUCTOS', '', '', '', ''],
+  ['item', 'Desc. item', 'Referencia', 'Código barra principal', 'PROVEEDOR'],
+  ['P-90001', 'Arroz 500 g', 'ARR-500', '7709999000011', 'Distribuidora Andina']
+], () => A.apiEstado(CLAVE));
+igual(estado.ok, true, 'apiEstado responde ok');
+igual(estado.filaEncabezado, 2, 'encuentra los encabezados debajo de un título');
+igual(estado.items, 1, 'indexa el producto aunque el encabezado no esté en la fila 1');
+
+r = conCatalogo([
+  ['CATÁLOGO DE PRODUCTOS', '', '', '', ''],
+  ['item', 'Desc. item', 'Referencia', 'Código barra principal', 'PROVEEDOR'],
+  ['P-90001', 'Arroz 500 g', 'ARR-500', '7709999000011', 'Distribuidora Andina']
+], () => A.apiBuscar(CLAVE, '7709999000011'));
+igual(r.tipo, 'unico', 'busca por código aunque el encabezado esté en la fila 2');
+igual(r.producto.item, 'P-90001', 'producto correcto con título encima');
+
+estado = conCatalogo([
+  ['item', 'Desc. item', 'Referencia', 'Código barra principal', 'PROVEEDOR'],
+  ['', 'P-90002', 'Pan tajado 500 g', 'PAN-500', '7709999000028', 'Panadería Central']
+], () => A.apiEstado(CLAVE));
+igual(estado.items, 1, 'indexa el producto con las columnas corridas una a la derecha');
+igual(estado.desplazamiento, 1, 'informa el corrimiento de una columna');
+igual(estado.muestra[0].proveedor, 'Panadería Central', 'no confunde el código de barras con el proveedor');
+ok(/corridas/i.test(estado.problema), 'explica el corrimiento', estado.problema);
+
+r = conCatalogo([
+  ['item', 'Desc. item', 'Referencia', 'Código barra principal', 'PROVEEDOR'],
+  ['', 'P-90002', 'Pan tajado 500 g', 'PAN-500', '7709999000028', 'Panadería Central']
+], () => A.apiBuscar(CLAVE, 'P-90002'));
+igual(r.tipo, 'unico', 'busca por item con las columnas corridas');
+
+estado = conCatalogo([
+  ['item', 'Desc. item', 'Referencia', 'Código barra principal', 'PROVEEDOR'],
+  ['', '', '', '', '']
+], () => A.apiEstado(CLAVE));
+igual(estado.items, 0, 'detecta que la columna item está vacía');
+ok(!!estado.problema && /item/i.test(estado.problema), 'explica que la columna item está vacía', estado.problema);
+
+r = conCatalogo([
+  ['item', 'Desc. item', 'Referencia', 'Código barra principal', 'PROVEEDOR'],
+  ['', '', '', '', '']
+], () => A.apiBuscar(CLAVE, '7709999000011'));
+igual(r.ok, false, 'un código con el catálogo roto devuelve error, no "no existe"');
+ok(!!r.error && /item|catálogo/i.test(r.error), 'el error explica que el catálogo no se pudo leer', r.error);
+
+r = conCatalogo([['otra cosa'], ['sin encabezados']], () => A.apiBuscar(CLAVE, 'leche'));
+igual(r.ok, false, 'un catálogo sin encabezados también devuelve error');
+ok(!!r.error, 'el error no es silencioso', r.error);
 
 console.log('\n== guardar un registro ==');
 r = A.apiGuardar(CLAVE, { codigo: '7703009876543', cantidad: 7, fecha_vencimiento: (() => { const x = d(20); return x.getFullYear() + '-' + ('0' + (x.getMonth() + 1)).slice(-2) + '-' + ('0' + x.getDate()).slice(-2); })(), lote: 'Lote G-9 · Estante A', notas: 'desde el celular', operador: 'Ana' });

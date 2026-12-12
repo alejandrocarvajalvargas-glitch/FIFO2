@@ -43,6 +43,11 @@ Estrictamente la información base. No lleva cantidades, ni fechas, ni stock.
   `PROVEEDOR`, con el proveedor real en una columna que el encabezado no declara. La app leería ese código
   como proveedor y lo escribiría en `SEGUIMIENTO` (pasó con 14.264 filas el 19/10/2026).
   Menú ▸ **Revisar catálogo (columnas corridas)** audita todas las filas y dice cuáles están corridas.
+- **El lector tolera dos accidentes**: busca los encabezados en las primeras 10 filas (un título encima ya
+  no vacía el catálogo) y compensa el corrimiento de una columna solo si el proveedor sigue siendo texto.
+  Aun así, la forma correcta es dejar los 5 encabezados en la **fila 1** y los datos desde **A2**.
+  La app lo verifica en **Panel ▸ Aplicación ▸ Revisar catálogo** (o `?op=estado`): informa fila de
+  encabezado, productos indexados y el problema exacto si la hoja no se puede leer.
 
 **Fila de ejemplo**
 
